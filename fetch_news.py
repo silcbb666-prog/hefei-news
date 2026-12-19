@@ -162,9 +162,88 @@ def dedupe(items):
     return out
 
 
+def fetch_json(url, referer=None):
+    headers = dict(UA)
+    if referer:
+        headers["Referer"] = referer
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read().decode("utf-8", "ignore"))
+
+
+def scope_of(title):
+    return "local" if any(k in title for k in LOCAL_KEYWORDS) else "national"
+
+
+def collect_hot_lists(now):
+    """Priority sources per user: 1) Douyin hot list, 2) Weibo hot search,
+    3) Toutiao hot board (mainstream aggregator). Returns (local, national)."""
+    local, national = [], []
+    now_str = now.strftime("%a, %d %b %Y %H:%M:%S +0800")
+
+    # 1) Douyin hot list
+    try:
+        d = fetch_json("https://www.douyin.com/aweme/v1/web/hot/search/list/"
+                       "?device_platform=webapp&aid=6383&channel=channel_pc_web&detail_list=1",
+                       referer="https://www.douyin.com/")
+        words = (d.get("data") or {}).get("word_list") or []
+        top = max((w.get("hot_value", 0) for w in words), default=1) or 1
+        for w in words[:30]:
+            title = (w.get("word") or "").strip()
+            if len(title) < 4:
+                continue
+            it = {"title": title,
+                  "url": "https://www.douyin.com/search/" + urllib.parse.quote(title),
+                  "desc": f"抖音热点 · 热度值 {w.get('hot_value', 0):,}",
+                  "pub": now_str, "source": "抖音热点", "scope": scope_of(title),
+                  "platform_heat": round(55 + 45 * (w.get("hot_value", 0) / top), 1)}
+            (local if it["scope"] == "local" else national).append(it)
+    except Exception as e:
+        print(f"douyin hot failed: {e}", file=sys.stderr)
+
+    # 2) Weibo hot search
+    try:
+        d = fetch_json("https://weibo.com/ajax/side/hotSearch",
+                       referer="https://s.weibo.com/")
+        rows = (d.get("data") or {}).get("realtime") or []
+        top = max((r.get("num", 0) for r in rows), default=1) or 1
+        for r in rows[:30]:
+            title = (r.get("note") or r.get("word") or "").strip()
+            if len(title) < 4:
+                continue
+            it = {"title": title,
+                  "url": "https://s.weibo.com/weibo?q=" + urllib.parse.quote("#" + title + "#"),
+                  "desc": f"微博热搜 · 热度 {r.get('num', 0):,}" + (f" · {r.get('label_name','')}" if r.get("label_name") else ""),
+                  "pub": now_str, "source": "微博热搜", "scope": scope_of(title),
+                  "platform_heat": round(50 + 45 * (r.get("num", 0) / top), 1)}
+            (local if it["scope"] == "local" else national).append(it)
+    except Exception as e:
+        print(f"weibo hot failed: {e}", file=sys.stderr)
+
+    # 3) Toutiao hot board (mainstream media aggregator)
+    try:
+        d = fetch_json("https://www.toutiao.com/hot-event/hot-board/?origin=toutiao_pc",
+                       referer="https://www.toutiao.com/")
+        rows = d.get("data") or []
+        for r in rows[:20]:
+            title = (r.get("Title") or "").strip()
+            if len(title) < 4:
+                continue
+            it = {"title": title,
+                  "url": r.get("Url") or ("https://www.toutiao.com/search/?keyword=" + urllib.parse.quote(title)),
+                  "desc": "今日头条热榜",
+                  "pub": now_str, "source": "今日头条", "scope": scope_of(title),
+                  "platform_heat": 45.0}
+            (local if it["scope"] == "local" else national).append(it)
+    except Exception as e:
+        print(f"toutiao hot failed: {e}", file=sys.stderr)
+
+    return local, national
+
+
 def collect():
     now = datetime.now(CST)
-    local, national = [], []
+    local, national = collect_hot_lists(now)
     for q in LOCAL_QUERIES:
         try:
             raw = fetch(BING.format(q=urllib.parse.quote(q)))
@@ -195,9 +274,24 @@ def collect():
     def finish(items):
         items = dedupe(items)
         for it in items:
-            it["heat"] = heat(it, now)
-        items.sort(key=lambda x: x["ts"], reverse=True)
-        return items[:30]
+            base = heat(it, now)
+            # Platform heat (Douyin/Weibo) is the primary signal when present.
+            it["heat"] = round(max(base, it.get("platform_heat", 0)), 1)
+        # Source priority: Douyin > Weibo > official media, but guarantee
+        # official-media items a place so the board is not all hot-list.
+        items.sort(key=lambda x: x["heat"], reverse=True)
+        counts, kept = {}, []
+        official = [i for i in items if i["source"] in ("中国新闻网", "安徽新闻网")][:6]
+        for it in official:
+            kept.append(it)
+            counts[it["source"]] = counts.get(it["source"], 0) + 1
+        for it in items:
+            if it in kept or counts.get(it["source"], 0) >= 10:
+                continue
+            counts[it["source"]] = counts.get(it["source"], 0) + 1
+            kept.append(it)
+        kept.sort(key=lambda x: (x["ts"], x["heat"]), reverse=True)
+        return kept[:30]
 
     local = finish(local)
     national = finish(national)
