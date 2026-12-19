@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>合肥与全国新闻</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1a1d21; --muted:#6b7280; --line:#e5e7eb;
+          --accent:#c0392b; --accent2:#1d4ed8; --chip:#eef2ff; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111418; --card:#1b1f24; --text:#e8eaed; --muted:#9aa3ad; --line:#2a2f36; --chip:#232a35; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+         background:var(--bg); color:var(--text); }
+  header { padding:18px 16px 8px; max-width:760px; margin:0 auto; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  .sub { color:var(--muted); font-size:13px; }
+  .tabs { display:flex; gap:8px; max-width:760px; margin:12px auto 0; padding:0 16px; }
+  .tabs button { flex:1; padding:10px; border:1px solid var(--line); border-radius:10px;
+                 background:var(--card); color:var(--text); font-size:15px; cursor:pointer; }
+  .tabs button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .tabs button.on.blue { background:var(--accent2); border-color:var(--accent2); }
+  .viewtabs { display:flex; gap:8px; max-width:760px; margin:10px auto 0; padding:0 16px; }
+  .viewtabs button { padding:7px 14px; border:1px solid var(--line); border-radius:999px;
+                     background:var(--card); color:var(--muted); font-size:14px; cursor:pointer; }
+  .viewtabs button.on { color:var(--text); border-color:var(--accent); font-weight:600; }
+  main { max-width:760px; margin:14px auto 40px; padding:0 16px; }
+  .summary { background:var(--card); border:1px solid var(--line); border-radius:12px;
+             padding:12px 14px; font-size:14px; line-height:1.6; margin-bottom:12px; }
+  .item { background:var(--card); border:1px solid var(--line); border-radius:12px;
+          padding:12px 14px; margin-bottom:10px; }
+  .item a { color:var(--text); text-decoration:none; font-size:16px; font-weight:600; line-height:1.45; }
+  .item a:hover { text-decoration:underline; }
+  .meta { color:var(--muted); font-size:12.5px; margin-top:6px; display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .chip { background:var(--chip); border-radius:6px; padding:1px 7px; }
+  .desc { color:var(--muted); font-size:13.5px; line-height:1.55; margin-top:6px; }
+  .rank { display:flex; gap:10px; align-items:flex-start; }
+  .num { font-size:20px; font-weight:800; color:var(--accent); min-width:30px; text-align:center; }
+  .heatbar { height:5px; background:var(--line); border-radius:3px; margin-top:8px; overflow:hidden; }
+  .heatbar i { display:block; height:100%; background:linear-gradient(90deg,#f59e0b,#c0392b); }
+  .heat { color:var(--accent); font-weight:700; }
+  .empty { color:var(--muted); text-align:center; padding:40px 0; }
+  footer { max-width:760px; margin:0 auto 30px; padding:0 16px; color:var(--muted); font-size:12px; line-height:1.6; }
+</style>
+</head>
+<body>
+<header>
+  <h1>合肥与全国新闻</h1>
+  <div class="sub" id="updated">正在加载…</div>
+</header>
+<div class="tabs">
+  <button id="tab-local" class="on">合肥 · 安徽</button>
+  <button id="tab-national" class="blue">全国</button>
+</div>
+<div class="viewtabs">
+  <button id="view-realtime" class="on">实时讯息</button>
+  <button id="view-heat">每日热度榜</button>
+</div>
+<main id="main"><div class="empty">加载中…</div></main>
+<footer>新闻来自公开媒体（中国新闻网、安徽新闻网等），点击标题看原文。热度为本站按时效与来源计算的参考分。页面约每2小时自动更新。</footer>
+<script>
+let DATA = null, scope = "local", view = "realtime";
+const $ = id => document.getElementById(id);
+function esc(s){ return (s||"").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function itemHtml(it, rank){
+  const head = rank
+    ? `<div class="rank"><div class="num">${rank}</div><div style="flex:1"><a href="${esc(it.url)}" target="_blank" rel="noopener">${esc(it.title)}</a>`
+    : `<a href="${esc(it.url)}" target="_blank" rel="noopener">${esc(it.title)}</a>`;
+  const tail = rank ? `</div></div>` : ``;
+  return `<div class="item">${head}
+    <div class="meta"><span class="chip">${esc(it.source)}</span><span>${esc(it.time)}</span>${rank?`<span class="heat">热度 ${it.heat}</span>`:""}</div>
+    ${it.desc?`<div class="desc">${esc(it.desc)}</div>`:""}
+    ${rank?`<div class="heatbar"><i style="width:${Math.min(100,it.heat)}%"></i></div>`:""}
+    ${tail}</div>`;
+}
+function render(){
+  if(!DATA) return;
+  const items = DATA[scope] || [];
+  let html = "";
+  if(view === "heat"){
+    html += `<div class="summary"><b>今日总结：</b>${esc(scope==="local"?DATA.summary_local:DATA.summary_national)}</div>`;
+    const ranked = [...items].sort((a,b)=>b.heat-a.heat);
+    html += ranked.length ? ranked.map((it,i)=>itemHtml(it,i+1)).join("") : `<div class="empty">暂时没有新闻</div>`;
+  } else {
+    html += items.length ? items.map(it=>itemHtml(it,0)).join("") : `<div class="empty">暂时没有新闻</div>`;
+  }
+  $("main").innerHTML = html;
+  $("updated").textContent = "更新于 " + DATA.updated_at + "（北京时间）· 约每2小时自动更新";
+}
+function setScope(s){ scope=s; $("tab-local").classList.toggle("on",s==="local"); $("tab-national").classList.toggle("on",s==="national"); render(); }
+function setView(v){ view=v; $("view-realtime").classList.toggle("on",v==="realtime"); $("view-heat").classList.toggle("on",v==="heat"); render(); }
+$("tab-local").onclick=()=>setScope("local");
+$("tab-national").onclick=()=>setScope("national");
+$("view-realtime").onclick=()=>setView("realtime");
+$("view-heat").onclick=()=>setView("heat");
+fetch("data.json?t="+Date.now()).then(r=>r.json()).then(d=>{DATA=d;render();})
+  .catch(()=>{ $("main").innerHTML='<div class="empty">数据加载失败，稍后刷新试试</div>'; });
+</script>
+</body>
+</html>
