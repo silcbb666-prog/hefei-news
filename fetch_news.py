@@ -286,12 +286,14 @@ def collect():
             kept.append(it)
             counts[it["source"]] = counts.get(it["source"], 0) + 1
         for it in items:
-            if it in kept or counts.get(it["source"], 0) >= 10:
+            if it in kept or counts.get(it["source"], 0) >= 8:
                 continue
             counts[it["source"]] = counts.get(it["source"], 0) + 1
             kept.append(it)
+        kept.sort(key=lambda x: x["heat"], reverse=True)
+        kept = kept[:30]
         kept.sort(key=lambda x: (x["ts"], x["heat"]), reverse=True)
-        return kept[:30]
+        return kept
 
     local = finish(local)
     national = finish(national)
